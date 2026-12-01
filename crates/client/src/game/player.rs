@@ -280,6 +280,7 @@ impl LocalPlayer {
                 y_rot: vehicle.y_rot,
                 x_rot: vehicle.x_rot,
             },
+            on_ground: vehicle.on_ground,
         })
     }
 
@@ -561,8 +562,9 @@ mod tests {
                 vehicle.moving_to.position.y,
                 vehicle.moving_to.position.z,
                 vehicle.moving_to.y_rot,
+                vehicle.on_ground,
             ),
-            (10.0, 64.0, 10.0, 30.0)
+            (10.0, 64.0, 10.0, 30.0, true)
         );
 
         // A passenger who is not the controlling passenger gets no

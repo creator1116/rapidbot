@@ -765,10 +765,13 @@ pub mod serverbound {
     packet!(MovePlayerRot, play, serverbound, MOVE_PLAYER_ROT);
 
     /// `ServerboundMoveVehiclePacket`: the position of a locally controlled
-    /// vehicle.
+    /// vehicle. Unlike the clientbound echo this carries the vehicle's
+    /// on-ground flag (`ServerboundMoveVehiclePacket`'s record: the moving
+    /// position and rotation, then a boolean).
     #[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
     pub struct MoveVehicle {
         pub moving_to: PositionAndRotation,
+        pub on_ground: bool,
     }
     packet!(MoveVehicle, play, serverbound, MOVE_VEHICLE);
 
@@ -1383,7 +1386,7 @@ mod tests {
     }
 
     #[test]
-    fn move_vehicle_is_position_then_rotation() {
+    fn move_vehicle_is_position_rotation_then_on_ground() {
         let packet = serverbound::MoveVehicle {
             moving_to: PositionAndRotation {
                 position: Vec3 {
@@ -1394,14 +1397,16 @@ mod tests {
                 y_rot: 90.0,
                 x_rot: -30.0,
             },
+            on_ground: true,
         };
         let bytes = rapidbot_buf::to_bytes(&packet);
-        assert_eq!(bytes.len(), 32);
+        assert_eq!(bytes.len(), 33);
         assert_eq!(&bytes[..8], &1.5f64.to_be_bytes());
         assert_eq!(&bytes[8..16], &64.0f64.to_be_bytes());
         assert_eq!(&bytes[16..24], &(-2.5f64).to_be_bytes());
         assert_eq!(&bytes[24..28], &90.0f32.to_be_bytes());
         assert_eq!(&bytes[28..32], &(-30.0f32).to_be_bytes());
+        assert_eq!(bytes[32], 1);
         assert_eq!(
             serverbound::MoveVehicle::decode(&mut bytes.as_slice()),
             Ok(packet)

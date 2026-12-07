@@ -1431,6 +1431,7 @@ mod tests {
                 aim: &mut self.aim,
                 keys: &mut self.keys,
                 chat: &mut self.chat,
+                sign_editor: None,
             };
             self.walker.tick(&mut ctx);
 

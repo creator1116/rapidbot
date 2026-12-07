@@ -65,6 +65,7 @@ keyboard and mouse. It gets a `TickContext`.
 | `ctx.entities` | Other entities where the client draws them, with size, pose and health |
 | `ctx.players` | Other players within 32 blocks, nearest first |
 | `ctx.inventory` | Items carried and worn, the selected slot, any open container |
+| `ctx.sign_editor()` | The block position and side of the open sign editor |
 | `ctx.crosshair` | The block under the crosshair, or a miss |
 | `ctx.target` | The entity under the crosshair, within reach |
 | `ctx.breaking` | The block being dug and its progress |
@@ -92,6 +93,7 @@ keyboard, and click events; the vanilla simulation processes those events.
 | `ctx.click_attack()` | One left click: attacks the entity under the crosshair |
 | `ctx.chat(line)` | Types a message or `/command` at typing speed |
 | `ctx.close_container()` | Closes a screen the server opened |
+| `ctx.finish_sign_editor(editor, lines)` | Submits four lines and closes the matching sign editor |
 
 Things act on the crosshair, as in the game, so aim first. Helpers find
 where to look: `interact::aim_point` for a block,
@@ -99,6 +101,11 @@ where to look: `interact::aim_point` for a block,
 
 `ctx.snap_look` sets the view instantly and bypasses the modeled mouse-input
 path; reserve it for tests.
+
+For a sign, right-click the intended side and wait for `ctx.sign_editor()`.
+Check its `pos` and `slot`, then pass that editor and four lines to
+`finish_sign_editor`. A `true` result means the update was queued. Read the
+sign's block entity to confirm the text the server accepted.
 
 ### Direct input mode
 

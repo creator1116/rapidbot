@@ -3,8 +3,18 @@
 use rapidbot_human::Aim;
 use rapidbot_physics::math::{self, Vec3};
 use rapidbot_physics::{Keys, Player};
-use rapidbot_protocol::packets::play::serverbound::ContainerInput;
+pub use rapidbot_protocol::packets::play::SignTextSlot;
+use rapidbot_protocol::packets::play::serverbound::{
+    ContainerInput, MAX_SIGN_LINE_LENGTH, SignUpdate,
+};
 use rapidbot_world::World;
+
+/// The block and side opened by a server's sign editor packet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignEditor {
+    pub pos: (i32, i32, i32),
+    pub slot: SignTextSlot,
+}
 
 /// Called once per client tick at the point where vanilla handles key
 /// bindings: after the connection tick, before the player moves. Only
@@ -48,6 +58,7 @@ pub struct TickContext<'a> {
     pub(crate) aim: &'a mut Option<Aim>,
     pub(crate) keys: &'a mut Keys,
     pub(crate) chat: &'a mut std::collections::VecDeque<String>,
+    pub(crate) sign_editor: Option<SignEditor>,
 }
 
 /// Things the controller asked for this tick that the hands carry out.
@@ -62,6 +73,7 @@ pub(crate) struct Actions {
     pub close_container: bool,
     pub container_click: Option<(i16, i8, ContainerInput)>,
     pub container_button: Option<i32>,
+    pub sign_update: Option<SignUpdate>,
 }
 
 impl TickContext<'_> {
@@ -208,6 +220,37 @@ impl TickContext<'_> {
     /// asked for, before the mouse model has turned to it.
     pub fn requested_aim(&self) -> Option<(f32, f32)> {
         self.aim.as_ref().map(|aim| (aim.yaw, aim.pitch))
+    }
+
+    /// The sign and side currently open for editing, if any.
+    pub fn sign_editor(&self) -> Option<SignEditor> {
+        self.sign_editor
+    }
+
+    /// Submit four lines for the given open editor and close it this tick.
+    /// Returns whether the editor and text were accepted for sending. The
+    /// server determines the final text, including any filtering.
+    pub fn finish_sign_editor(&mut self, editor: SignEditor, lines: [&str; 4]) -> bool {
+        if self.sign_editor != Some(editor)
+            || lines.iter().any(|line| {
+                line.encode_utf16().count() > MAX_SIGN_LINE_LENGTH
+                    || line.chars().any(|c| c < ' ' || c == '\u{7f}' || c == '§')
+            })
+        {
+            return false;
+        }
+        let (x, y, z) = editor.pos;
+        let [line_one, line_two, line_three, line_four] =
+            lines.map(rapidbot_buf::BoundedString::from);
+        self.actions.sign_update = Some(SignUpdate {
+            pos: rapidbot_world::pack_block_pos(x, y, z),
+            line_one,
+            line_two,
+            line_three,
+            line_four,
+            slot: editor.slot,
+        });
+        true
     }
 
     /// The server's tags, which tool, mining and placement decisions need.

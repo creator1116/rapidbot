@@ -358,7 +358,8 @@ impl PlayState {
             // start over. Vanilla keeps the same MultiPlayerGameMode across
             // a respawn.
             self.world = World::new(height);
-            self.entities = Default::default();
+            // ClientPacketListener keeps its player list and chat sessions across levels.
+            self.entities.clear_level();
             self.tick_rate = super::TickRateManager::default();
             self.dimension = dimension;
         }
@@ -1550,7 +1551,7 @@ fn dimension_height(session: &SessionData, id: i32) -> DimensionHeight {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rapidbot_buf::Identifier;
+    use rapidbot_buf::{Encode, Identifier};
 
     fn spawn_info(dimension: &str, dimension_type: i32) -> CommonPlayerSpawnInfo {
         CommonPlayerSpawnInfo {
@@ -1654,6 +1655,69 @@ mod tests {
         assert_eq!(play.world.height, DimensionHeight::NETHER);
         assert_eq!(play.world.chunk_count(), 0);
         assert!(play.entities.get(42).is_none());
+    }
+
+    #[test]
+    fn signed_chat_still_arrives_after_dimension_change() {
+        use crate::chat::{ChatState, Outgoing};
+        use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding};
+
+        let mut play = play_state();
+        let sender_id = Uuid::from_u128(42);
+        let timestamp = 1_700_000_000_000i64;
+        let key = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048).unwrap();
+        let private_key = key.to_pkcs8_pem(LineEnding::LF).unwrap();
+        let public_key = key.to_public_key().to_public_key_der().unwrap();
+        let mut sender = ChatState::new();
+        let session_id = sender.start_session(sender_id, &private_key).unwrap();
+
+        // The server announces the sender and their chat session before travel.
+        let mut player_info = Vec::new();
+        (1u8 | 2).encode(&mut player_info); // add player and initialize chat
+        VarInt(1).encode(&mut player_info);
+        sender_id.encode(&mut player_info);
+        "Alex".encode(&mut player_info);
+        VarInt(0).encode(&mut player_info); // profile properties
+        true.encode(&mut player_info); // chat session present
+        session_id.encode(&mut player_info);
+        (timestamp + 60_000).encode(&mut player_info); // key expiry
+        ByteArray(public_key.as_bytes().to_vec()).encode(&mut player_info);
+        ByteArray(Vec::new()).encode(&mut player_info); // no service signature in this fixture
+        play.entities
+            .player_info_update(&player_info, None)
+            .unwrap();
+
+        assert!(play.apply_respawn(
+            &spawn_info("minecraft:the_nether", 1),
+            0,
+            DimensionHeight::NETHER
+        ));
+
+        // The sender can still send signed chat without another player-info update.
+        let Outgoing::Chat(message) = sender.chat("Hello from the Overworld", timestamp) else {
+            panic!("expected a chat message");
+        };
+        let mut player_chat = Vec::new();
+        VarInt(0).encode(&mut player_chat); // connection chat index
+        sender_id.encode(&mut player_chat);
+        VarInt(0).encode(&mut player_chat); // sender's chat index
+        true.encode(&mut player_chat); // signature present
+        player_chat.extend_from_slice(message.signature.unwrap().as_slice());
+        message.message.encode(&mut player_chat);
+        message.timestamp.encode(&mut player_chat);
+        message.salt.encode(&mut player_chat);
+        VarInt(0).encode(&mut player_chat); // last-seen signatures
+        false.encode(&mut player_chat); // unsigned content absent
+        VarInt(0).encode(&mut player_chat); // pass-through filter
+
+        let incoming = play
+            .chat
+            .player_chat(&player_chat, |id| play.entities.player_info(id), true)
+            .unwrap()
+            .incoming
+            .expect("signed chat should arrive after changing dimensions");
+        assert_eq!(incoming.sender, sender_id);
+        assert_eq!(incoming.text, message.message);
     }
 
     fn chat_keys() -> ChatKeys {

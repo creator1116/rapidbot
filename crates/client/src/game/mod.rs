@@ -321,11 +321,11 @@ impl Game {
             }
             return;
         }
-        // So is a container the server opened.
+        // So is a container or sign editor the server opened.
         if let Some(play) = self
             .play
             .as_mut()
-            .filter(|p| p.inventory.container.is_some())
+            .filter(|p| p.inventory.container.is_some() || p.sign_editor.is_some())
         {
             play.player.physics.held_keys = Keys::default();
             self.attack_down = false;
@@ -618,7 +618,8 @@ impl Game {
                 root_vehicle,
             );
             let chat_open = self.typing.as_ref().is_some_and(|t| t.open);
-            let screen_open = chat_open || play.inventory.container.is_some();
+            let sign_open = play.sign_editor.is_some();
+            let screen_open = chat_open || sign_open || play.inventory.container.is_some();
             // The hotbar key lands (keyHotbarSlots in handleKeybinds, which
             // does not run with a screen open).
             if let Some((slot, ticks)) = self.slot_press {
@@ -672,6 +673,7 @@ impl Game {
                 aim: &mut self.aim,
                 keys: &mut self.key_intent,
                 chat: &mut self.chat_queue,
+                sign_editor: play.sign_editor,
             };
             self.controller.tick(&mut ctx);
             self.loaded_ticks += 1;
@@ -700,7 +702,12 @@ impl Game {
                     play.player.physics.held_keys = self.key_intent;
                 }
             }
-            if !chat_open {
+            // AbstractSignEditScreen.removed sends the text when the editor closes.
+            if let Some(update) = actions.sign_update {
+                self.net.send(&update);
+                play.sign_editor = None;
+            }
+            if !chat_open && !sign_open {
                 if let Some((slot, button, input)) = actions.container_click
                     && let Some(packet) = play.inventory.click(slot, button, input)
                 {

@@ -53,6 +53,30 @@ pub enum GameType {
     Spectator,
 }
 
+/// `SignTextSlot.STREAM_CODEC`: Back is 0, Front is 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignTextSlot {
+    Back,
+    Front,
+}
+
+impl Encode for SignTextSlot {
+    fn encode(&self, out: &mut Vec<u8>) {
+        rapidbot_buf::VarInt(i32::from(*self == Self::Front)).encode(out);
+    }
+}
+
+impl Decode for SignTextSlot {
+    fn decode(buf: &mut &[u8]) -> Result<Self, rapidbot_buf::DecodeError> {
+        // The vanilla ID mapper falls back to Back for unknown IDs.
+        Ok(if rapidbot_buf::VarInt::decode(buf)?.0 == 1 {
+            Self::Front
+        } else {
+            Self::Back
+        })
+    }
+}
+
 /// `GameType.OPTIONAL_STREAM_CODEC`: VarInt id + 1, with 0 meaning empty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OptionalGameType(pub Option<GameType>);
@@ -379,6 +403,14 @@ pub mod clientbound {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
     pub struct StartConfiguration;
     packet!(StartConfiguration, play, clientbound, START_CONFIGURATION);
+
+    /// `ClientboundOpenSignEditorPacket`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+    pub struct OpenSignEditor {
+        pub pos: i64,
+        pub slot: super::SignTextSlot,
+    }
+    packet!(OpenSignEditor, play, clientbound, OPEN_SIGN_EDITOR);
 
     /// `ClientboundBlockEntityDataPacket`: packed `BlockPos`, the block
     /// entity type's registry ID, and its update tag.
@@ -894,6 +926,20 @@ pub mod serverbound {
         }
     }
 
+    pub const MAX_SIGN_LINE_LENGTH: usize = 384;
+
+    /// `ServerboundSignUpdatePacket`: four strings in a fixed-size list.
+    #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+    pub struct SignUpdate {
+        pub pos: i64,
+        pub line_one: rapidbot_buf::BoundedString<MAX_SIGN_LINE_LENGTH>,
+        pub line_two: rapidbot_buf::BoundedString<MAX_SIGN_LINE_LENGTH>,
+        pub line_three: rapidbot_buf::BoundedString<MAX_SIGN_LINE_LENGTH>,
+        pub line_four: rapidbot_buf::BoundedString<MAX_SIGN_LINE_LENGTH>,
+        pub slot: super::SignTextSlot,
+    }
+    packet!(SignUpdate, play, serverbound, SIGN_UPDATE);
+
     /// `ServerboundChatPacket`.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct Chat {
@@ -1322,6 +1368,41 @@ pub mod serverbound {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sign_packets_use_a_varint_side_and_four_fixed_lines() {
+        for (slot, id) in [(SignTextSlot::Back, 0), (SignTextSlot::Front, 1)] {
+            let pos = -0x0102_0304_0506_0708i64;
+            let open = clientbound::OpenSignEditor { pos, slot };
+            let mut expected = pos.to_be_bytes().to_vec();
+            expected.push(id);
+            assert_eq!(rapidbot_buf::to_bytes(&open), expected);
+            assert_eq!(
+                clientbound::OpenSignEditor::decode(&mut expected.as_slice()),
+                Ok(open)
+            );
+
+            let update = serverbound::SignUpdate {
+                pos,
+                line_one: "A".into(),
+                line_two: "BC".into(),
+                line_three: "".into(),
+                line_four: "D".into(),
+                slot,
+            };
+            let mut expected = pos.to_be_bytes().to_vec();
+            expected.extend_from_slice(&[1, b'A', 2, b'B', b'C', 0, 1, b'D', id]);
+            assert_eq!(rapidbot_buf::to_bytes(&update), expected);
+            assert_eq!(
+                serverbound::SignUpdate::decode(&mut expected.as_slice()),
+                Ok(update)
+            );
+        }
+        assert_eq!(
+            SignTextSlot::decode(&mut &[0x81, 0x02][..]),
+            Ok(SignTextSlot::Back)
+        );
+    }
 
     #[test]
     fn block_entity_data_is_pos_type_then_compound() {

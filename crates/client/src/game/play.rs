@@ -918,9 +918,11 @@ impl Game {
                 }
             }
             cb::SetHealth::ID => {
+                // ClientPacketListener.handleSetHealth updates both FoodData values.
                 let health = packet.decode::<cb::SetHealth>()?;
                 let play = play_mut(&mut self.play)?;
                 play.player.physics.food_level = health.food;
+                play.player.physics.food_saturation = Some(health.saturation);
                 play.player.physics.health = Some(health.health);
                 let dead = health.health <= 0.0;
                 if dead && !play.player.physics.dead {
@@ -1550,7 +1552,7 @@ fn dimension_height(session: &SessionData, id: i32) -> DimensionHeight {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rapidbot_buf::Identifier;
+    use rapidbot_buf::{Encode, Identifier};
 
     fn spawn_info(dimension: &str, dimension_type: i32) -> CommonPlayerSpawnInfo {
         CommonPlayerSpawnInfo {
@@ -1613,6 +1615,55 @@ mod tests {
             enforces_secure_chat: false,
         };
         PlayState::new(&login, None, &SessionData::default())
+    }
+
+    #[tokio::test]
+    async fn set_health_keeps_the_latest_server_reported_food_saturation() {
+        let config = crate::ClientConfig::new(
+            "localhost",
+            crate::Account::Offline {
+                name: "Alex".into(),
+            },
+        );
+        let (net, _sent) = PacketSender::for_test();
+        let (_incoming, inbound) = std::sync::mpsc::channel();
+        let (events, _received) = tokio::sync::mpsc::unbounded_channel();
+        let mut game = Game::new(
+            config,
+            net,
+            inbound,
+            SessionData::default(),
+            Box::new(crate::Idle),
+            crate::bot::BotLink {
+                events,
+                stop: Default::default(),
+                chat: Default::default(),
+            },
+            tokio::runtime::Handle::current(),
+        );
+        game.play = Some(play_state());
+        assert_eq!(
+            game.play.as_ref().unwrap().player.physics.food_saturation,
+            None
+        );
+
+        for (food, saturation) in [(20, 5.5), (16, 0.0)] {
+            let mut body = Vec::new();
+            cb::SetHealth {
+                health: 20.0,
+                food,
+                saturation,
+            }
+            .encode(&mut body);
+            game.handle_play(RawPacket {
+                id: cb::SetHealth::ID,
+                body,
+            })
+            .unwrap();
+            let player = &game.play.as_ref().unwrap().player.physics;
+            assert_eq!(player.food_level, food);
+            assert_eq!(player.food_saturation, Some(saturation));
+        }
     }
 
     #[test]

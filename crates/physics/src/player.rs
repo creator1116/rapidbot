@@ -180,6 +180,8 @@ pub struct Player {
     pub abilities: Abilities,
     pub spectator: bool,
     pub food_level: i32,
+    /// Last food saturation reported by the server.
+    pub food_saturation: Option<f32>,
     /// `LivingEntity.getHealth()` as the server last reported it. `None`
     /// until a health update has arrived, so "unknown" is not the same as
     /// zero.
@@ -297,6 +299,7 @@ impl Player {
             abilities: Abilities::default(),
             spectator: false,
             food_level: 20,
+            food_saturation: None,
             health: None,
             dead: false,
             effects: Effects::default(),

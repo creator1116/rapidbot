@@ -239,6 +239,7 @@ impl ControllerHarness {
                 aim: &mut aim,
                 keys: &mut keys,
                 chat: &mut chat,
+                sign_editor: None,
             };
             controller.tick(&mut ctx);
         }

@@ -48,7 +48,7 @@ use tracing::info;
 use uuid::Uuid;
 
 pub use bot::{Bot, BotEvent};
-pub use controller::{Controller, Idle, TickContext};
+pub use controller::{Controller, Idle, SignEditor, SignTextSlot, TickContext};
 pub use game::{DisplaySettings, LocalPlayer};
 pub use idle::HumanIdle;
 pub use mouse::MouseSettings;

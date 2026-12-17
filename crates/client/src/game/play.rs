@@ -3,7 +3,7 @@
 use rand::Rng;
 use rapidbot_auth::ChatKeys;
 use rapidbot_buf::{ByteArray, Decode, Identifier, VarInt};
-use rapidbot_physics::attributes::Operation;
+use rapidbot_physics::attributes::{BLOCK_INTERACTION_RANGE, Operation};
 use rapidbot_physics::boat::{Boat, BoatInput};
 use rapidbot_physics::math::Vec3;
 use rapidbot_protocol::ids::play::clientbound as ids;
@@ -18,6 +18,7 @@ use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use super::{Game, LocalPlayer};
+use crate::controller::SignEditor;
 use crate::net::PacketSender;
 use crate::{ChatKeySource, ClientError, SessionData, clock};
 
@@ -106,6 +107,7 @@ pub(super) struct PlayState {
     /// The server's command tree, for telling which commands get signed.
     commands: crate::commands::CommandTree,
     pub inventory: crate::inventory::Inventory,
+    pub sign_editor: Option<SignEditor>,
     /// `MultiPlayerGameMode.carriedIndex`: the selected slot the server
     /// knows about.
     carried_index: u8,
@@ -183,6 +185,7 @@ impl PlayState {
             chat,
             commands: Default::default(),
             inventory: Default::default(),
+            sign_editor: None,
             carried_index: 0,
             game_mode: crate::interact::GameMode::new(),
             tick_rate: super::TickRateManager::default(),
@@ -351,6 +354,7 @@ impl PlayState {
         data_to_keep: u8,
         height: DimensionHeight,
     ) -> bool {
+        self.sign_editor = None;
         let dimension = spawn.dimension.to_string();
         let dimension_changed = dimension != self.dimension;
         if dimension_changed {
@@ -519,6 +523,11 @@ impl PlayState {
             debug!("sending chat session");
             net.send(&session);
         }
+        if let Some(editor) = self.sign_editor
+            && !self.can_edit_sign(editor.pos)
+        {
+            self.sign_editor = None;
+        }
         let Some(load) = self.load else { return false };
         let now = clock::millis();
         // tickClientLoad()
@@ -553,6 +562,22 @@ impl PlayState {
             }
         }
         false
+    }
+
+    /// `AbstractSignEditScreen.isValid` and `SignBlockEntity.playerIsTooFarAwayToEdit`.
+    fn can_edit_sign(&self, (x, y, z): (i32, i32, i32)) -> bool {
+        let is_sign = self
+            .world
+            .block_state(x, y, z)
+            .is_some_and(|state| Registry::get().block_of(state).name.ends_with("_sign"));
+        let player = &self.player.physics;
+        let eye = player.eye_position();
+        let (x, y, z) = (f64::from(x), f64::from(y), f64::from(z));
+        let dx = eye.x - eye.x.clamp(x, x + 1.0);
+        let dy = eye.y - eye.y.clamp(y, y + 1.0);
+        let dz = eye.z - eye.z.clamp(z, z + 1.0);
+        let range = player.attributes.value(BLOCK_INTERACTION_RANGE) + 4.0;
+        is_sign && dx * dx + dy * dy + dz * dz < range * range
     }
 
     /// Render-thread work that happens once per frame.
@@ -723,6 +748,15 @@ impl Game {
                     play.biome_count,
                 )?;
                 play.world.insert_chunk(packet.x, packet.z, chunk);
+            }
+            cb::OpenSignEditor::ID => {
+                let packet = packet.decode::<cb::OpenSignEditor>()?;
+                let play = play_mut(&mut self.play)?;
+                play.sign_editor = Some(SignEditor {
+                    pos: rapidbot_world::unpack_block_pos(packet.pos),
+                    slot: packet.slot,
+                });
+                play.player.physics.held_keys = Default::default();
             }
             cb::BlockEntityData::ID => {
                 let data = packet.decode::<cb::BlockEntityData>()?;
@@ -925,6 +959,7 @@ impl Game {
                 let dead = health.health <= 0.0;
                 if dead && !play.player.physics.dead {
                     info!("died");
+                    play.sign_editor = None;
                     play.death_time = 0;
                     if self.config.auto_respawn {
                         // The button unlocks after 20 ticks; then a person
@@ -1029,9 +1064,9 @@ impl Game {
                     .set_frozen_ticks_to_run(step.tick_steps);
             }
             cb::OpenScreen::ID => {
-                play_mut(&mut self.play)?
-                    .inventory
-                    .open_screen(&packet.body)?;
+                let play = play_mut(&mut self.play)?;
+                play.inventory.open_screen(&packet.body)?;
+                play.sign_editor = None;
             }
             ids::CONTAINER_CLOSE => {
                 play_mut(&mut self.play)?.inventory.close_container();
@@ -1613,6 +1648,93 @@ mod tests {
             enforces_secure_chat: false,
         };
         PlayState::new(&login, None, &SessionData::default())
+    }
+
+    #[tokio::test]
+    async fn sign_updates_use_the_side_the_server_opened() {
+        use crate::{Controller, InputMode, SignTextSlot, TickContext};
+        use rapidbot_buf::to_bytes;
+
+        struct EditSign;
+        impl Controller for EditSign {
+            fn tick(&mut self, ctx: &mut TickContext<'_>) {
+                if let Some(editor) = ctx.sign_editor() {
+                    let wrong_pos = SignEditor {
+                        pos: (1, 64, 0),
+                        ..editor
+                    };
+                    let too_long = "🧱".repeat(193);
+                    assert!(!ctx.finish_sign_editor(wrong_pos, ["a", "b", "c", "d"]));
+                    assert!(!ctx.finish_sign_editor(editor, [&too_long, "", "", ""]));
+                    assert!(!ctx.finish_sign_editor(editor, ["two\nlines", "", "", ""]));
+                    assert!(ctx.finish_sign_editor(editor, ["a", "b", "c", "d"]));
+                }
+            }
+        }
+
+        let mut config = crate::ClientConfig::new(
+            "localhost",
+            crate::Account::Offline {
+                name: "Alex".into(),
+            },
+        );
+        config.input_mode = InputMode::Direct;
+        let (net, mut sent) = PacketSender::for_test();
+        let (_incoming, inbound) = std::sync::mpsc::channel();
+        let (events, _received) = tokio::sync::mpsc::unbounded_channel();
+        let mut game = Game::new(
+            config,
+            net,
+            inbound,
+            SessionData::default(),
+            Box::new(EditSign),
+            crate::bot::BotLink {
+                events,
+                stop: Default::default(),
+                chat: Default::default(),
+            },
+            tokio::runtime::Handle::current(),
+        );
+        let mut play = play_state();
+        play.client_loaded = true;
+        play.player.physics.set_pos(Vec3::new(0.5, 64.0, 2.5));
+        play.world.insert_chunk(0, 0, Chunk::empty(24));
+        let sign = Registry::get().block_by_name("minecraft:oak_sign").unwrap();
+        play.world.set_block_state(0, 64, 0, sign.default_state);
+        game.play = Some(play);
+
+        for slot in [SignTextSlot::Front, SignTextSlot::Back] {
+            let open = cb::OpenSignEditor {
+                pos: rapidbot_world::pack_block_pos(0, 64, 0),
+                slot,
+            };
+            game.handle_play(RawPacket {
+                id: cb::OpenSignEditor::ID,
+                body: to_bytes(&open),
+            })
+            .unwrap();
+            game.tick();
+            game.tick();
+            let mut updates = Vec::new();
+            while let Ok(frame) = sent.try_recv() {
+                let mut body = frame.as_slice();
+                if VarInt::decode(&mut body).unwrap().0 == sb::SignUpdate::ID {
+                    updates.push(sb::SignUpdate::from_body(body).unwrap());
+                }
+            }
+            assert_eq!(
+                updates,
+                [sb::SignUpdate {
+                    pos: open.pos,
+                    line_one: "a".into(),
+                    line_two: "b".into(),
+                    line_three: "c".into(),
+                    line_four: "d".into(),
+                    slot,
+                }]
+            );
+            assert_eq!(game.play.as_ref().unwrap().sign_editor, None);
+        }
     }
 
     #[test]

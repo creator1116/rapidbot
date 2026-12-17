@@ -35,8 +35,9 @@
 pub use rapidbot_auth as auth;
 pub use rapidbot_client::{
     Account, Bot, BotEvent, ChatKeySource, ClientConfig, ClientError, Controller, DisplaySettings,
-    Idle, InputMode, Keys, MouseSettings, ResourcePackPolicy, TickContext, chat, combat, commands,
-    controller, entities, interact, inventory, math, nav, path, run, run_with,
+    Idle, InputMode, Keys, MouseSettings, ResourcePackPolicy, SignEditor, SignTextSlot,
+    TickContext, chat, combat, commands, controller, entities, interact, inventory, math, nav,
+    path, run, run_with,
 };
 pub use rapidbot_human as human;
 pub use rapidbot_physics as physics;

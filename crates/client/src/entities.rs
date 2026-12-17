@@ -1456,6 +1456,13 @@ fn clip_box(min: [f64; 3], max: [f64; 3], from: [f64; 3], to: [f64; 3]) -> Optio
 }
 
 impl Entities {
+    /// Clears the old level's entities, keeping the player list and registry data.
+    pub(crate) fn clear_level(&mut self) {
+        self.by_id.clear();
+        self.dragon_parts.clear();
+        self.next_spawn_order = 0;
+    }
+
     pub fn get(&self, id: i32) -> Option<&Entity> {
         self.by_id.get(&id)
     }
